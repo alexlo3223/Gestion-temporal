@@ -1,9 +1,12 @@
 // Cambios de estado. Validan la entrada (viene de formularios) y lanzan ValidationError
 // con un mensaje apto para mostrar al usuario. Se aplican sobre un borrador (ver store.update).
-import { EVENT_KINDS, ME_ID, PRIORITIES, PROJECT_COLORS, TASK_STATUSES, TIMEZONES } from '../constants';
+import { EVENT_KINDS, PRIORITIES, PROJECT_COLORS, TASK_STATUSES, TIMEZONES } from '../constants';
 import { timeToMinutes } from '../lib/dates';
 import { resolveHomeLayout } from './layout';
-import type { AppState, CalendarEvent, ChatMessage, DocKind, EventKind, FormInput, HomeWidget, Member, MutationContext, Phase, Priority, Project, ProjectDoc, Settings, Task, TaskStatus } from '../types';
+import { ROLES, canEdit, canEditEvent, canManage } from './permissions';
+import { membersOf } from './selectors';
+import { isMe, meId, sessionUser } from './session';
+import type { AppState, CalendarEvent, ChatMessage, DocKind, EventKind, FormInput, HomeWidget, Member, MutationContext, Phase, Priority, Project, ProjectDoc, Role, Settings, Task, TaskStatus } from '../types';
 import { setTaskStatus } from './task';
 import { createIdleTimer, stopTimerFor } from './timer';
 
@@ -63,7 +66,32 @@ function projectRef(state: AppState, id: unknown) {
 function requireTask(state: AppState, id: string) {
   const task = state.tasks.find((t) => t.id === id);
   if (!task) throw new ValidationError('La tarea ya no existe');
+  requireEdit(state, task.projectId);
   return task;
+}
+
+// ---------- permisos ----------
+
+function requireEdit(state: AppState, projectId: string) {
+  if (!canEdit(state, projectId)) throw new ValidationError('Eres de solo lectura en esta carpeta: no puedes cambiarla');
+}
+
+function requireManage(state: AppState, projectId: string) {
+  if (!canManage(state, projectId)) throw new ValidationError('Solo el líder de la carpeta puede hacer esto');
+}
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function email(value: unknown, field?: string) {
+  const v = str(value).trim().toLowerCase();
+  if (!EMAIL.test(v) || v.length > 120) throw new ValidationError('Escribe un email válido (p. ej. laura@gmail.com)', field);
+  return v;
+}
+
+/** Lista de emails o ids: casillas marcadas (lista) y/o texto separado por comas, espacios o saltos de línea. */
+function idList(value: unknown): string[] {
+  const raw = Array.isArray(value) ? value : value === undefined ? [] : [value];
+  return raw.flatMap((v) => str(v).split(/[\s,;]+/)).map((v) => v.trim()).filter(Boolean);
 }
 
 /** Vuelve a insertar un elemento borrado en su posición original (para "Deshacer"). */
@@ -113,6 +141,8 @@ function reaches(state: AppState, from: string, target: string) {
 export function saveTask(state: AppState, input: FormInput, ctx: MutationContext) {
   const existing = state.tasks.find((t) => t.id === input.id);
   const projectId = projectRef(state, input.projectId);
+  requireEdit(state, projectId);
+  if (existing) requireEdit(state, existing.projectId);
   const data = {
     title: text(input.title, { label: 'El título', max: 120, required: true, field: 'title' }),
     description: text(input.description, { label: 'La descripción', max: 500, field: 'description' }),
@@ -175,6 +205,25 @@ export function toggleTask(state: AppState, id: string, ctx: MutationContext) {
 
 // ---------- eventos ----------
 
+const MAX_ATTENDEES = 50;
+
+function requireOwnEvent(event: CalendarEvent) {
+  if (!canEditEvent(event)) throw new ValidationError('Solo quien creó el evento puede cambiarlo');
+}
+
+/**
+ * Asistentes: los miembros marcados (`attendees`) más los emails escritos a mano (`guests`). El creador va siempre.
+ * Un id que no es de un miembro solo vale si es un email.
+ */
+function attendeesOf(state: AppState, projectId: string, input: FormInput, owner: string, current: string[] = []) {
+  if (!('attendees' in input) && !('guests' in input)) return current.length ? current : [owner];
+  const members = new Set(membersOf(state, projectId).map((m) => m.id));
+  const ids = [...new Set([owner, ...idList(input.attendees), ...idList(input.guests).map((g) => g.toLowerCase())])];
+  for (const id of ids) if (!members.has(id) && id !== owner) email(id, 'guests');
+  if (ids.length > MAX_ATTENDEES) throw new ValidationError(`Un evento admite como máximo ${MAX_ATTENDEES} asistentes`, 'guests');
+  return ids;
+}
+
 export function saveEvent(state: AppState, input: FormInput, ctx: MutationContext) {
   const data = {
     title: text(input.title, { label: 'El título', max: 120, required: true, field: 'title' }),
@@ -189,10 +238,14 @@ export function saveEvent(state: AppState, input: FormInput, ctx: MutationContex
   }
   const existing = state.events.find((e) => e.id === input.id);
   if (existing) {
-    Object.assign(existing, data);
+    requireOwnEvent(existing);
+    const owner = existing.ownerId || meId();
+    Object.assign(existing, data, { ownerId: owner, attendees: attendeesOf(state, data.projectId, input, owner, existing.attendees) });
     return { event: existing, created: false };
   }
-  const event: CalendarEvent = { id: ctx.createId(), ...data };
+  requireEdit(state, data.projectId);
+  const owner = meId();
+  const event: CalendarEvent = { id: ctx.createId(), ...data, ownerId: owner, attendees: attendeesOf(state, data.projectId, input, owner) };
   state.events.push(event);
   return { event, created: true };
 }
@@ -201,6 +254,7 @@ export function saveEvent(state: AppState, input: FormInput, ctx: MutationContex
 export function rescheduleEvent(state: AppState, id: string, to: { date: string; start: string; end: string; projectId?: string }) {
   const event = state.events.find((e) => e.id === id);
   if (!event) throw new ValidationError('El evento ya no existe');
+  requireOwnEvent(event);
   const next = {
     date: date(to.date, { label: 'La fecha', required: true }),
     start: time(to.start, 'La hora de inicio'),
@@ -215,6 +269,7 @@ export function rescheduleEvent(state: AppState, id: string, to: { date: string;
 export function deleteEvent(state: AppState, id: string) {
   const index = state.events.findIndex((e) => e.id === id);
   if (index === -1) throw new ValidationError('El evento ya no existe');
+  requireOwnEvent(state.events[index]);
   const [event] = state.events.splice(index, 1);
   return { event, index };
 }
@@ -245,6 +300,7 @@ export function saveProject(state: AppState, input: FormInput, ctx: MutationCont
     color: oneOf(input.color, Object.keys(PROJECT_COLORS), 'El color'),
   };
   const existing = state.projects.find((p) => p.id === input.id);
+  if (existing) requireManage(state, existing.id);
   // sin el campo se conservan las fases; con él, una por línea (las que ya existían mantienen su id)
   const phases = 'phases' in input ? parsePhases(input.phases, existing?.phases ?? [], ctx) : existing?.phases ?? [];
   if (existing) {
@@ -253,12 +309,16 @@ export function saveProject(state: AppState, input: FormInput, ctx: MutationCont
     Object.assign(existing, data, { phases });
     return { project: existing, created: false };
   }
-  const project: Project = { id: ctx.createId(), ...data, members: [], phases };
+  // en la nube quien la crea queda dentro como líder (las reglas lo exigen); en local el usuario es líder implícito
+  const me = sessionUser();
+  const members: Member[] = me ? [{ id: me.email, email: me.email, name: state.settings.name, color: '#a5b4fc', role: 'lider' }] : [];
+  const project: Project = { id: ctx.createId(), ...data, members, phases };
   state.projects.push(project);
   return { project, created: true };
 }
 
 export function deleteProject(state: AppState, id: string) {
+  if (state.projects.some((p) => p.id === id)) requireManage(state, id);
   const inUse = state.tasks.some((t) => t.projectId === id) || state.events.some((e) => e.projectId === id);
   if (inUse) throw new ValidationError('Mueve o elimina sus tareas y eventos antes de borrar la carpeta');
   const index = state.projects.findIndex((p) => p.id === id);
@@ -286,29 +346,49 @@ function projectById(state: AppState, id: unknown) {
   return project;
 }
 
-/** El autor es el usuario o un participante de la carpeta. */
-function authorOf(project: Project, id: unknown) {
-  if (id === undefined || id === '' || id === ME_ID) return ME_ID;
-  if (!project.members.some((m) => m.id === id)) throw new ValidationError('El autor ya no participa en la carpeta');
-  return id as string;
-}
+const MAX_MEMBERS = 30;
+const role = (value: unknown) => oneOf<Role>(value, Object.keys(ROLES) as Role[], 'El rol');
+/** ¿Queda algún líder (contando al usuario) si la lista de miembros pasa a ser `members`? */
+const hasLeader = (state: AppState, project: Project, members: Member[]) => membersOf({ ...state, projects: [{ ...project, members }] }, project.id).some((m) => m.role === 'lider');
 
-export function addMember(state: AppState, projectId: string, input: FormInput, ctx: MutationContext) {
+/** Invita a alguien a la carpeta por su Gmail, con un rol. El nombre es opcional: sin él se usa lo que va antes de la @. */
+export function addMember(state: AppState, projectId: string, input: FormInput) {
   const project = projectById(state, projectId);
-  const name = text(input.name, { label: 'El nombre', max: 30, required: true, field: 'name' });
-  if (project.members.length >= 20) throw new ValidationError('Una carpeta admite como máximo 20 participantes');
-  if ([state.settings.name, ...project.members.map((m) => m.name)].some((n) => n.toLowerCase() === name.toLowerCase())) throw new ValidationError('Ya hay un participante con ese nombre', 'name');
+  requireManage(state, projectId);
+  const address = email(input.email, 'email');
+  const name = text(input.name, { label: 'El nombre', max: 30, field: 'name' }) || address.split('@')[0];
+  if (project.members.length >= MAX_MEMBERS) throw new ValidationError(`Una carpeta admite como máximo ${MAX_MEMBERS} miembros`);
+  if (membersOf(state, projectId).some((m) => m.id === address || m.email === address)) throw new ValidationError('Esa persona ya está en la carpeta', 'email');
   const colors = Object.keys(PROJECT_COLORS);
-  const member: Member = { id: ctx.createId(), name, color: colors[(project.members.length + 1) % colors.length] };
+  const member: Member = { id: address, email: address, name, color: colors[(project.members.length + 1) % colors.length], role: role(input.role || 'editor') };
   project.members.push(member);
   return member;
 }
 
-/** Quita al participante; sus mensajes y documentos se conservan, firmados con su id. */
+/** Cambia el rol de un miembro (también el propio). Siempre debe quedar al menos un líder. */
+export function setMemberRole(state: AppState, projectId: string, memberId: string, value: Role) {
+  const project = projectById(state, projectId);
+  requireManage(state, projectId);
+  const next = role(value);
+  let members = project.members;
+  if (!members.some((m) => m.id === memberId)) {
+    // el usuario en local no está en la lista: se añade para poder guardar su rol
+    if (!isMe(memberId)) throw new ValidationError('El miembro ya no existe');
+    members = [...members, { ...membersOf(state, projectId)[0] }];
+  }
+  members = members.map((m) => (m.id === memberId ? { ...m, role: next } : m));
+  if (!hasLeader(state, project, members)) throw new ValidationError('La carpeta debe tener al menos un líder');
+  project.members = members;
+}
+
+/** Quita a un miembro; sus mensajes y documentos se conservan, firmados con su id. */
 export function removeMember(state: AppState, projectId: string, memberId: string) {
   const project = projectById(state, projectId);
+  requireManage(state, projectId);
   const index = project.members.findIndex((m) => m.id === memberId);
   if (index === -1) throw new ValidationError('El participante ya no existe');
+  if (isMe(memberId)) throw new ValidationError('No puedes quitarte a ti mismo; pasa el liderazgo a otra persona primero');
+  if (!hasLeader(state, project, project.members.filter((m) => m.id !== memberId))) throw new ValidationError('La carpeta debe tener al menos un líder');
   const [member] = project.members.splice(index, 1);
   return { member, index };
 }
@@ -318,12 +398,14 @@ export function restoreMember(state: AppState, projectId: string, member: Member
   if (project) restoreAt(project.members, member, index);
 }
 
+/** Escribe en el chat de la carpeta como el usuario actual. */
 export function postMessage(state: AppState, projectId: string, input: FormInput, ctx: MutationContext) {
-  const project = projectById(state, projectId);
+  projectById(state, projectId);
+  requireEdit(state, projectId);
   const message: ChatMessage = {
     id: ctx.createId(),
     projectId,
-    authorId: authorOf(project, input.authorId),
+    authorId: meId(),
     text: text(input.text, { label: 'El mensaje', max: 1000, required: true, field: 'text' }),
     at: ctx.now,
   };
@@ -331,17 +413,22 @@ export function postMessage(state: AppState, projectId: string, input: FormInput
   return message;
 }
 
+/** Cada uno borra sus mensajes; el líder, cualquiera. */
 export function deleteMessage(state: AppState, id: string) {
   const index = state.messages.findIndex((m) => m.id === id);
   if (index === -1) throw new ValidationError('El mensaje ya no existe');
+  const target = state.messages[index];
+  if (!isMe(target.authorId) && !canManage(state, target.projectId)) throw new ValidationError('Solo puedes borrar tus mensajes');
   const [message] = state.messages.splice(index, 1);
   return { message, index };
 }
 
 export const restoreMessage = (state: AppState, message: ChatMessage, index: number) => restoreAt(state.messages, message, index);
 
+/** Todos los miembros ven los documentos; líderes y editores los escriben. */
 export function saveDoc(state: AppState, projectId: string, input: FormInput, ctx: MutationContext) {
-  const project = projectById(state, projectId);
+  projectById(state, projectId);
+  requireEdit(state, projectId);
   const data = {
     kind: oneOf<DocKind>(input.kind, ['nota', 'documento'], 'El tipo'),
     title: text(input.title, { label: 'El título', max: 80, required: true, field: 'title' }),
@@ -353,7 +440,7 @@ export function saveDoc(state: AppState, projectId: string, input: FormInput, ct
     Object.assign(existing, data);
     return { doc: existing, created: false };
   }
-  const doc: ProjectDoc = { id: ctx.createId(), projectId, authorId: authorOf(project, input.authorId), ...data };
+  const doc: ProjectDoc = { id: ctx.createId(), projectId, authorId: meId(), ...data };
   state.docs.push(doc);
   return { doc, created: true };
 }
@@ -361,6 +448,7 @@ export function saveDoc(state: AppState, projectId: string, input: FormInput, ct
 export function deleteDoc(state: AppState, id: string) {
   const index = state.docs.findIndex((d) => d.id === id);
   if (index === -1) throw new ValidationError('El documento ya no existe');
+  requireEdit(state, state.docs[index].projectId);
   const [doc] = state.docs.splice(index, 1);
   return { doc, index };
 }

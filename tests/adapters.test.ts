@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildCalendarEvents, calendarResources, defaultsFromSlot, moveFromUpdate, parseCalendarId } from '../src/lib/calendarAdapter';
 import { buildGantt, NO_PHASE_LABEL, rangeToISO, taskProgress } from '../src/lib/ganttAdapter';
-import { parseISODate } from '../src/lib/dates';
+import { parseISODate, toISODate } from '../src/lib/dates';
 import { taskRange } from '../src/store/selectors';
 import { projectPhaseItems, parsePhaseValue, phaseValue } from '../src/components/forms/ProjectPhasePicker';
 import { saveEvent, saveProject, saveTask, ValidationError } from '../src/store/mutations';
@@ -69,13 +69,36 @@ describe('calendario', () => {
 
   it('pasa eventos con su hora y tareas abiertas como eventos de día completo de solo lectura', () => {
     const state = stateWithEvent();
-    const events = buildCalendarEvents(state);
+    const events = buildCalendarEvents(state, { showTasks: true });
     const meeting = events.find((e) => e.id.startsWith('event:'))!;
     expect([meeting.start.getHours(), meeting.start.getMinutes(), meeting.end.getHours(), meeting.end.getMinutes()]).toEqual([10, 0, 11, 30]);
     expect(meeting.resourceId).toBe('p1');
     const task = events.find((e) => e.id === 'task:t1')!;
     expect(task).toMatchObject({ allDay: true, readOnly: true });
     expect(events.some((e) => e.id === 'task:t2')).toBe(false); // sin fecha
+  });
+
+  it('las tareas solo salen si se pide (interruptor «Mostrar tareas»)', () => {
+    const events = buildCalendarEvents(createState(), { showTasks: false });
+    expect(events.some((e) => e.id.startsWith('task:'))).toBe(false);
+  });
+
+  it('una tarea con inicio y fecha límite en días distintos ocupa todos esos días', () => {
+    const state = createState();
+    state.tasks[0] = { ...state.tasks[0], start: '2026-11-16', due: '2026-11-18' }; // lunes a miércoles
+    const task = buildCalendarEvents(state, { showTasks: true }).find((e) => e.id === 'task:t1')!;
+    expect(toISODate(task.start as Date)).toBe('2026-11-16');
+    expect(toISODate(task.end as Date)).toBe('2026-11-19'); // el fin es exclusivo: el miércoles incluido
+  });
+
+  it('sin inicio, una tarea con estimación de varias jornadas se estira hacia atrás desde su fecha límite', () => {
+    const state = createState();
+    state.settings.workStart = 9;
+    state.settings.workEnd = 17; // jornada de 8 h
+    state.tasks[0] = { ...state.tasks[0], start: '', due: '2026-11-18', estimateMin: 16 * 60 }; // dos jornadas
+    const task = buildCalendarEvents(state, { showTasks: true }).find((e) => e.id === 'task:t1')!;
+    expect(toISODate(task.start as Date)).toBe('2026-11-17');
+    expect(toISODate(task.end as Date)).toBe('2026-11-19');
   });
 
   it('las carpetas son los recursos', () => {

@@ -612,7 +612,7 @@ function EventCalendarAllDayBars({
             <div
               key={segment.occurrence.key}
               className={cn(
-                "pointer-events-auto min-w-0 px-1",
+                "pointer-events-auto min-w-0 px-[4%]",
                 viewConfig.classNames?.monthBar
               )}
               style={{

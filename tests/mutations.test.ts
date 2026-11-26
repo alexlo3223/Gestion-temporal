@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
   ValidationError,
   addMember,
@@ -21,10 +21,13 @@ import {
   saveEvent,
   saveProject,
   saveTask,
+  setMemberRole,
   setTaskDates,
   toggleTask,
   updateSettings,
 } from '../src/store/mutations';
+import { canEdit, canEditEvent, roleIn } from '../src/store/permissions';
+import { setSessionUser } from '../src/store/session';
 import { authorOf, dailyFocus, daySlots, filterTasks, ganttBars, membersOf, projectStats, taskRange, weeklyFocus } from '../src/store/selectors';
 import { createSampleData } from '../src/store/sample';
 import { startTimer } from '../src/store/timer';
@@ -203,27 +206,29 @@ describe('datos de muestra y series', () => {
 });
 
 describe('participantes, chat y documentos', () => {
-  it('añade participantes sin repetir nombres y los quita (con deshacer)', () => {
+  it('invita por email con un rol, sin repetir, y quita (con deshacer)', () => {
     const state = createState();
-    const member = addMember(state, 'p1', { name: 'Laura' }, ctx());
+    const member = addMember(state, 'p1', { email: ' Laura@Gmail.com ', role: 'lectura' });
+    expect(member).toMatchObject({ id: 'laura@gmail.com', email: 'laura@gmail.com', name: 'laura', role: 'lectura' });
     expect(state.projects[0].members).toEqual([member]);
-    expect(() => addMember(state, 'p1', { name: 'laura' }, ctx())).toThrow(ValidationError);
-    expect(() => addMember(state, 'p1', { name: state.settings.name }, ctx())).toThrow(ValidationError);
-    expect(() => addMember(state, 'p1', { name: '  ' }, ctx())).toThrow(ValidationError);
+    expect(addMember(state, 'p1', { email: 'marc@gmail.com', name: 'Marc' })).toMatchObject({ name: 'Marc', role: 'editor' });
+    expect(() => addMember(state, 'p1', { email: 'laura@gmail.com' })).toThrow(ValidationError);
+    expect(() => addMember(state, 'p1', { email: 'no-es-un-email' })).toThrow(ValidationError);
+    expect(() => addMember(state, 'p1', { email: 'x@y.com', role: 'jefe' })).toThrow(ValidationError);
     const removed = removeMember(state, 'p1', member.id);
-    expect(state.projects[0].members).toHaveLength(0);
+    expect(state.projects[0].members).toHaveLength(1);
     restoreMember(state, 'p1', removed.member, removed.index);
-    expect(state.projects[0].members).toEqual([member]);
+    expect(state.projects[0].members.map((m) => m.id)).toEqual([member.id, 'marc@gmail.com']);
   });
 
-  it('publica mensajes como el usuario o un participante, y valida el texto y el autor', () => {
+  it('publica mensajes siempre como el usuario, y valida el texto', () => {
     const state = createState();
-    const member = addMember(state, 'p1', { name: 'Marc' }, ctx());
+    addMember(state, 'p1', { email: 'marc@gmail.com' });
     expect(postMessage(state, 'p1', { text: ' Hola ' }, ctx())).toMatchObject({ text: 'Hola', authorId: 'me', projectId: 'p1' });
-    expect(postMessage(state, 'p1', { text: 'Yo', authorId: member.id }, ctx()).authorId).toBe(member.id);
+    // ya no se puede escribir como otro
+    expect(postMessage(state, 'p1', { text: 'Yo', authorId: 'marc@gmail.com' }, ctx()).authorId).toBe('me');
     expect(() => postMessage(state, 'p1', { text: '' }, ctx())).toThrow(ValidationError);
     expect(() => postMessage(state, 'p1', { text: 'x'.repeat(1001) }, ctx())).toThrow(ValidationError);
-    expect(() => postMessage(state, 'p1', { text: 'a', authorId: 'nadie' }, ctx())).toThrow(ValidationError);
     expect(() => postMessage(state, 'nope', { text: 'a' }, ctx())).toThrow(ValidationError);
     const removed = deleteMessage(state, state.messages[0].id);
     expect(state.messages).toHaveLength(1);
@@ -264,11 +269,105 @@ describe('participantes, chat y documentos', () => {
 
   it('los selectores devuelven al usuario primero y firman «Ex participante» a quien se fue', () => {
     const state = createState();
-    const member = addMember(state, 'p1', { name: 'Marc' }, ctx());
-    expect(membersOf(state, 'p1').map((m) => m.id)).toEqual(['me', member.id]);
+    const member = addMember(state, 'p1', { email: 'marc@gmail.com' });
+    expect(membersOf(state, 'p1').map((m) => [m.id, m.role])).toEqual([
+      ['me', 'lider'],
+      [member.id, 'editor'],
+    ]);
     removeMember(state, 'p1', member.id);
     expect(authorOf(state, 'p1', member.id).name).toBe('Ex participante');
     expect(authorOf(state, 'p1', 'me').name).toBe('Test');
+  });
+});
+
+describe('roles y permisos (cuenta en la nube)', () => {
+  const LEADER = 'ana@gmail.com';
+  /** Carpeta p1 con Ana de líder, Bea de editora y Carlos de solo lectura; la sesión es la de `as`. */
+  const shared = (as: string) => {
+    const state = createState();
+    state.projects[0].members = [
+      { id: LEADER, email: LEADER, name: 'Ana', color: '#3b82f6', role: 'lider' },
+      { id: 'bea@gmail.com', email: 'bea@gmail.com', name: 'Bea', color: '#10b981', role: 'editor' },
+      { id: 'carlos@gmail.com', email: 'carlos@gmail.com', name: 'Carlos', color: '#f59e0b', role: 'lectura' },
+    ];
+    setSessionUser({ uid: as, email: as, name: as, photoURL: '' });
+    return state;
+  };
+  afterEach(() => setSessionUser(null));
+
+  it('el rol del usuario sale de la carpeta; en local siempre es líder', () => {
+    expect(roleIn(createState(), 'p1')).toBe('lider');
+    expect(roleIn(shared('carlos@gmail.com'), 'p1')).toBe('lectura');
+    expect(roleIn(shared('bea@gmail.com'), 'p1')).toBe('editor');
+    expect(membersOf(shared('bea@gmail.com'), 'p1')[0]).toMatchObject({ id: 'bea@gmail.com', name: 'Test', role: 'editor' });
+  });
+
+  it('solo lectura no cambia tareas, chat ni documentos, pero los ve', () => {
+    const state = shared('carlos@gmail.com');
+    expect(canEdit(state, 'p1')).toBe(false);
+    expect(() => saveTask(state, { title: 'x', projectId: 'p1', priority: 'normal' }, ctx())).toThrow(/solo lectura/);
+    expect(() => toggleTask(state, 't1', ctx())).toThrow(ValidationError);
+    expect(() => deleteTask(state, 't1')).toThrow(ValidationError);
+    expect(() => postMessage(state, 'p1', { text: 'hola' }, ctx())).toThrow(ValidationError);
+    expect(() => saveDoc(state, 'p1', { kind: 'nota', title: 'n' }, ctx())).toThrow(ValidationError);
+    expect(state.tasks).toHaveLength(2);
+  });
+
+  it('el editor trabaja en la carpeta pero no invita, ni cambia roles, ni la edita', () => {
+    const state = shared('bea@gmail.com');
+    expect(saveTask(state, { title: 'Nueva', projectId: 'p1', priority: 'normal' }, ctx()).created).toBe(true);
+    expect(postMessage(state, 'p1', { text: 'hola' }, ctx()).authorId).toBe('bea@gmail.com');
+    expect(saveDoc(state, 'p1', { kind: 'nota', title: 'n' }, ctx()).doc.authorId).toBe('bea@gmail.com');
+    expect(() => addMember(state, 'p1', { email: 'dani@gmail.com' })).toThrow(/líder/);
+    expect(() => setMemberRole(state, 'p1', 'carlos@gmail.com', 'editor')).toThrow(ValidationError);
+    expect(() => saveProject(state, { id: 'p1', name: 'Otro', description: '', color: '#10b981' }, ctx())).toThrow(ValidationError);
+    expect(() => deleteProject(state, 'p1')).toThrow(ValidationError);
+  });
+
+  it('el líder invita y cambia roles, y siempre queda un líder', () => {
+    const state = shared(LEADER);
+    setMemberRole(state, 'p1', 'carlos@gmail.com', 'editor');
+    expect(state.projects[0].members.find((m) => m.id === 'carlos@gmail.com')?.role).toBe('editor');
+    expect(() => setMemberRole(state, 'p1', LEADER, 'editor')).toThrow(/al menos un líder/);
+    setMemberRole(state, 'p1', 'bea@gmail.com', 'lider');
+    setMemberRole(state, 'p1', LEADER, 'editor');
+    expect(roleIn(state, 'p1')).toBe('editor');
+    expect(() => removeMember(state, 'p1', LEADER)).toThrow(ValidationError);
+  });
+
+  it('cada uno borra sus mensajes; el líder, cualquiera', () => {
+    const state = shared('bea@gmail.com');
+    const mine = postMessage(state, 'p1', { text: 'mío' }, ctx());
+    state.messages.push({ id: 'm-ana', projectId: 'p1', authorId: LEADER, text: 'de Ana', at: NOW });
+    expect(() => deleteMessage(state, 'm-ana')).toThrow(/tus mensajes/);
+    deleteMessage(state, mine.id);
+    setSessionUser({ uid: LEADER, email: LEADER, name: 'Ana', photoURL: '' });
+    deleteMessage(state, 'm-ana');
+    expect(state.messages).toHaveLength(0);
+  });
+
+  it('una carpeta nueva incluye a quien la crea como líder', () => {
+    const state = shared('bea@gmail.com');
+    const { project } = saveProject(state, { name: 'Mía', description: '', color: '#10b981' }, ctx());
+    expect(project.members).toEqual([expect.objectContaining({ id: 'bea@gmail.com', role: 'lider' })]);
+  });
+
+  it('un evento tiene asistentes (miembros o emails) y solo lo cambia quien lo creó', () => {
+    const state = shared('bea@gmail.com');
+    const input = { title: 'Reunión', projectId: 'p1', kind: 'reunion', date: TODAY, start: '10:00', end: '11:00' };
+    const { event } = saveEvent(state, { ...input, attendees: ['', 'carlos@gmail.com'], guests: 'Externo@Mail.com, ' }, ctx());
+    expect(event.ownerId).toBe('bea@gmail.com');
+    expect(event.attendees).toEqual(['bea@gmail.com', 'carlos@gmail.com', 'externo@mail.com']);
+    expect(() => saveEvent(state, { ...input, guests: 'no-es-email' }, ctx())).toThrow(ValidationError);
+    // sin tocar los campos de asistentes se conservan
+    saveEvent(state, { ...input, id: event.id, title: 'Reunión 2' }, ctx());
+    expect(state.events[0].attendees).toHaveLength(3);
+    setSessionUser({ uid: 'c', email: 'carlos@gmail.com', name: 'Carlos', photoURL: '' });
+    expect(canEditEvent(state.events[0])).toBe(false);
+    expect(() => rescheduleEvent(state, event.id, { date: TODAY, start: '12:00', end: '13:00' })).toThrow(/quien creó/);
+    expect(() => deleteEvent(state, event.id)).toThrow(ValidationError);
+    // y como es de solo lectura, tampoco crea eventos en la carpeta
+    expect(() => saveEvent(state, input, ctx())).toThrow(ValidationError);
   });
 });
 

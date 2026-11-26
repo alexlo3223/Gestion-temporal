@@ -65,6 +65,13 @@ export interface Snapshot {
   ui: UiState;
 }
 
+/**
+ * Con la nube de Firebase activa y una sesión abierta, los cambios no van a localStorage ni a /api/state:
+ * se pasan a esta función con el estado de antes y el de después, y ella escribe solo lo que cambió.
+ */
+type CloudSync = (prev: AppState, next: AppState) => void;
+let cloud: CloudSync | null = null;
+
 const stored = readStorage();
 let snapshot: Snapshot = {
   state: isValidState(stored) ? stored : createSampleData({ createId }),
@@ -88,13 +95,29 @@ export const store = {
    * (p. ej. ValidationError) el estado no cambia: o se aplica entera o nada.
    */
   update<T>(mutate: (draft: AppState) => T): T {
-    const draft = structuredClone(snapshot.state);
+    const prev = snapshot.state;
+    const draft = structuredClone(prev);
     const result = mutate(draft);
     snapshot = { ...snapshot, state: draft };
-    writeStorage(draft);
+    if (cloud) cloud(prev, draft);
+    else writeStorage(draft);
     emit();
     return result;
   },
+
+  /** Conecta la nube: desde ahora los cambios se envían a `sync` en lugar de guardarse en este navegador. */
+  attachCloud(sync: CloudSync | null) {
+    cloud = sync;
+  },
+
+  /** Estado que llega de la nube (lo montan los listeners de Firestore). Se muestra tal cual y no se vuelve a subir. */
+  receive(state: AppState) {
+    snapshot = { ...snapshot, state };
+    emit();
+  },
+
+  /** Lo que había en este navegador al abrir la app (para ofrecer subirlo a la cuenta), si era válido. */
+  localData: (): AppState | null => (isValidState(stored) ? stored : null),
 
   setUi(patch: Partial<UiState>) {
     snapshot = { ...snapshot, ui: { ...snapshot.ui, ...patch } };
@@ -102,6 +125,7 @@ export const store = {
   },
 
   reset() {
+    if (cloud) return; // en la nube no se pisan los datos compartidos con datos de muestra
     snapshot = { state: createSampleData({ createId }), ui: { ...DEFAULT_UI } };
     writeStorage(snapshot.state);
     emit();

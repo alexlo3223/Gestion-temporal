@@ -135,6 +135,29 @@
   color: var(--color-on-primary);
 }
 
+/* en una cuadrícula de tarjetas, la que tiene el abanico abierto se pone delante y las demás se difuminan */
+.nod-grid > * {
+  transition:
+    filter 0.2s,
+    opacity 0.2s;
+}
+
+.nod-grid > :has(.nod-card[data-on]) {
+  position: relative;
+  z-index: 30;
+}
+
+.nod-grid:has(.nod-card[data-on]) > :not(:has(.nod-card[data-on])) {
+  filter: blur(3px);
+  opacity: 0.55;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nod-grid > * {
+    transition: none;
+  }
+}
+
 @media (hover: hover) {
 .nod-act:hover {
   --nod-hov: 1.1;

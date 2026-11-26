@@ -249,7 +249,7 @@ function ProjectBlock({ project, state, today, h }: { project: Project; state: A
 
 function TaskBlock({ task, state, today }: { task: Task; state: AppState; today: string }) {
   const project = projectOf(state, task.projectId);
-  const percent = percentOf(task.spentMin, task.estimateMin);
+  const percent = task.status === 'done' ? 100 : task.status === 'doing' ? 50 : 0;
   return (
     <section className="card flex flex-col gap-space-sm" aria-label={`Tarea ${task.title}`}>
       <p className="flex items-center gap-2 text-label-sm" style={{ color: project.color }}>
@@ -260,21 +260,14 @@ function TaskBlock({ task, state, today }: { task: Task; state: AppState; today:
       {task.description && <p className="line-clamp-3 text-body-sm text-on-surface-variant">{task.description}</p>}
       <div className="mt-auto flex flex-col gap-1.5">
         <div className="flex items-center justify-between text-label-sm text-on-surface-variant">
-          <span>
-            {formatDuration(task.spentMin)} de {formatDuration(task.estimateMin)}
-          </span>
+          <span>{formatDuration(task.estimateMin)} estimadas</span>
           <span className="font-mono text-primary">{PRIORITIES[task.priority].label}</span>
         </div>
         <ProgressBar percent={percent} color={project.color} />
         <div className="flex gap-space-sm pt-1">
-          {task.status !== 'done' && (
-            <button type="button" onClick={() => actions.startTimer(task.id)} className="btn btn-primary flex-1">
-              <Timer size={16} aria-hidden="true" />
-              Foco
-            </button>
-          )}
-          <button type="button" onClick={() => actions.openDrawer({ type: 'task', taskId: task.id })} className="btn btn-ghost" aria-label="Editar tarea" title="Editar tarea">
+          <button type="button" onClick={() => actions.openDrawer({ type: 'task', taskId: task.id })} className="btn btn-ghost flex-1" aria-label="Editar tarea" title="Editar tarea">
             <Pencil size={16} aria-hidden="true" />
+            Editar
           </button>
         </div>
       </div>
@@ -422,7 +415,7 @@ export function HomeView({ state }: ViewProps) {
         </div>
       </section>
       {editing && (
-        <p className="-mt-space-sm text-body-sm text-outline">
+        <p className="-mt-space-sm text-center text-body-sm text-outline">
           Cada bloque ocupa de 1 a 3 celdas cuadradas (ancho y alto). Arrástralo sobre otro para cambiarlo de sitio, usa las flechas, cambia su tamaño con los botones o quítalo con ✕. Los proyectos tienen cada uno su panel. Se guarda solo.
         </p>
       )}

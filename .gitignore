@@ -7,5 +7,9 @@ gestor-datos.json*
 .env
 *.local
 
+firestore-debug.log
 .DS_Store
 Thumbs.db
+
+# caché de la CLI de Firebase
+.firebase/

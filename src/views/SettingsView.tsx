@@ -7,6 +7,7 @@ import { Toggle } from '../components/blocks/Toggle';
 import { SelectField, errorFor, handleSubmit } from '../components/forms/FormParts';
 import { PageHeader } from '../components/ui/primitives';
 import { TIMEZONES } from '../constants';
+import { cloudEnabled } from '../lib/cloudConfig';
 import type { ViewProps } from '../routes';
 
 const randomCode = () => String(Math.floor(1000 + Math.random() * 9000));
@@ -39,7 +40,7 @@ export function SettingsView({ state, ui }: ViewProps) {
   const err = (name: string) => errorFor(ui.fieldError, name);
   return (
     <div className="flex max-w-3xl flex-col gap-space-md">
-      <PageHeader kicker="Preferencias guardadas en este navegador" title="Ajustes" />
+      <PageHeader kicker={cloudEnabled ? 'Preferencias de tu cuenta' : 'Preferencias de esta app'} title="Ajustes" />
       {/* key: si los ajustes cambian desde fuera (p. ej. al restablecer), el formulario se reinicia */}
       <form key={JSON.stringify(s)} onSubmit={handleSubmit(actions.saveSettings)} className="card grid gap-space-lg p-space-lg sm:grid-cols-2">
         <div className="sm:col-span-2">
@@ -77,7 +78,11 @@ export function SettingsView({ state, ui }: ViewProps) {
           <h2 id="data-title" className="text-headline-sm font-semibold">
             Datos
           </h2>
-          <p className="text-body-sm text-outline">Todo se guarda solo en el almacenamiento local de este navegador. Exporta una copia si no quieres perderlo.</p>
+          <p className="text-body-sm text-outline">
+            {cloudEnabled
+              ? 'Tus datos están en tu cuenta (Firebase) y las carpetas compartidas, con su gente. Exporta una copia si quieres guardarla aparte.'
+              : 'Se guarda en este navegador y, si la app la sirve su servidor (o es la de escritorio), también en él. Exporta una copia si no quieres perderlo.'}
+          </p>
           <div>
             <button type="button" onClick={actions.exportBackup} className="btn btn-ghost">
               <Download size={16} aria-hidden="true" />
@@ -85,7 +90,8 @@ export function SettingsView({ state, ui }: ViewProps) {
             </button>
           </div>
         </div>
-        <ResetData />
+        {/* en la nube no se ofrece: pisaría carpetas que son de más gente */}
+        {!cloudEnabled && <ResetData />}
       </section>
     </div>
   );

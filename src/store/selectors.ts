@@ -2,6 +2,7 @@
 import { ME_ID, PRIORITIES, UNASSIGNED_PROJECT } from '../constants';
 import { daysBetween, isInRange, lastDaysRange, minutesToTime, offsetISO, parseISODate, timeToMinutes, todayISO, weekRange } from '../lib/dates';
 import { formatDate } from '../lib/format';
+import { meId } from './session';
 import type { AppState, CalendarEvent, DateRange, DocKind, FocusLog, Member, Period, QuickFilter, Task, UiState } from '../types';
 
 export const findTask = (state: AppState, id: string | null | undefined) => state.tasks.find((t) => t.id === id);
@@ -154,11 +155,19 @@ export function weeklyFocus(state: AppState, weeks: number, now = new Date()) {
 /** Quien habla cuando el autor ya no participa en la carpeta. */
 const FORMER_MEMBER: Member = { id: '', name: 'Ex participante', color: '#71717a' };
 
-/** El usuario (siempre primero) y los participantes de la carpeta. */
-export const membersOf = (state: AppState, projectId: string): Member[] => [
-  { id: ME_ID, name: state.settings.name, color: '#a5b4fc' },
-  ...(findProject(state, projectId)?.members ?? []),
-];
+/**
+ * El usuario (siempre primero, con el nombre de sus ajustes) y el resto de miembros de la carpeta, cada uno con su rol.
+ * En local el usuario no está en la lista y es el líder; en la nube está, con el rol que le dieron.
+ */
+export function membersOf(state: AppState, projectId: string): Member[] {
+  const list = findProject(state, projectId)?.members ?? [];
+  const me = meId();
+  const mine = list.find((m) => m.id === me);
+  return [
+    { id: me, name: state.settings.name, color: mine?.color ?? '#a5b4fc', email: mine?.email ?? (me === ME_ID ? '' : me), role: mine?.role ?? 'lider' },
+    ...list.filter((m) => m.id !== me).map((m) => ({ ...m, role: m.role ?? 'editor' })),
+  ];
+}
 export const authorOf = (state: AppState, projectId: string, authorId: string): Member => membersOf(state, projectId).find((m) => m.id === authorId) ?? FORMER_MEMBER;
 export const messagesOf = (state: AppState, projectId: string) => state.messages.filter((m) => m.projectId === projectId).sort((a, b) => a.at - b.at);
 export const docsOf = (state: AppState, projectId: string, kind?: DocKind) => state.docs.filter((d) => d.projectId === projectId && (!kind || d.kind === kind)).sort((a, b) => b.updatedAt - a.updatedAt);

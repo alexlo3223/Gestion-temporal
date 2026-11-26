@@ -9,6 +9,10 @@ import { Sidebar } from './components/layout/Sidebar';
 import { navigate, parseHash, useHashRoute } from './hooks/useHashRoute';
 import { useStore } from './hooks/useStore';
 import { ROUTES, resolveRoute, routesIn } from './routes';
+import { UploadLocalBanner } from './components/ui/UploadLocalBanner';
+import { useAuth } from './store/authState';
+import { LoginView, VerifyEmailView } from './views/LoginView';
+import { JoinView } from './views/JoinView';
 
 const DOCK_ITEMS = routesIn('main').map(([key, { title, Icon }]) => ({ key, label: title, Icon }));
 /** Orden de las páginas para saber hacia dónde se navega; una subruta (carpeta, sección…) cuenta como «más adentro». */
@@ -16,7 +20,24 @@ const ORDER = Object.keys(ROUTES);
 const rankOf = (route: string, depth: number) => ORDER.indexOf(route) * 10 + Math.min(depth, 9);
 const EDITABLE = 'input, select, textarea, [contenteditable="true"]';
 
+/** Con la nube activa, primero la sesión: acceso, verificación del correo o la carga de los datos de la cuenta. */
 export function App() {
+  const { status } = useAuth();
+  const { route, params } = parseHash(useHashRoute());
+  if (status === 'signedOut') return <LoginView />;
+  if (status === 'unverified') return <VerifyEmailView />;
+  if (status === 'loading' || status === 'syncing')
+    return (
+      <div className="mx-auto max-w-[1560px] p-space-lg" aria-busy="true" aria-label="Cargando tus datos">
+        <PageSkeleton />
+      </div>
+    );
+  // enlace de invitación (#unirse/<token>): se confirma la carpeta y se une quien lo abre
+  if (route === 'unirse' && params[0]) return <JoinView token={params[0]} />;
+  return <Workspace />;
+}
+
+function Workspace() {
   const hash = useHashRoute();
   const { route: rawRoute, params } = parseHash(hash);
   const route = resolveRoute(rawRoute);
@@ -78,6 +99,7 @@ export function App() {
         <div className="flex min-h-screen flex-col lg:pl-64">
           <Header title={title} state={state} ui={ui} />
           <main id="view" ref={main} tabIndex={-1} className="mx-auto w-full max-w-[1560px] flex-1 p-space-md pb-28 outline-none lg:p-space-lg">
+            <UploadLocalBanner />
             <div key={hash} className="page-in" data-dir={direction || undefined}>
               <Suspense fallback={<PageSkeleton />}>
                 <View state={state} ui={ui} params={params} />

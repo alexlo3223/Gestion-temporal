@@ -10,7 +10,7 @@ import { findTask, logsInRange, periodRange, projectOf } from './store/selectors
 import { store } from './store/store';
 import { completePomodoro, isRunning, pauseTimer, remainingMs, startTimer, stopTimer } from './store/timer';
 import { notify } from './store/toasts';
-import type { AppState, DrawerState, FormInput, HomeWidget, Period, QuickFilter, TaskStatus, UiState } from './types';
+import type { AppState, DrawerState, FormInput, HomeWidget, Period, QuickFilter, Role, TaskStatus, UiState } from './types';
 
 const STATUS_LABELS: Record<TaskStatus, string> = { todo: 'Por hacer', doing: 'En progreso', done: 'Completada' };
 
@@ -123,10 +123,14 @@ export const actions = {
   },
 
   // ---------- participantes, chat y documentos ----------
+  /** Devuelve al miembro invitado (para ofrecer enviarle la invitación), o undefined si no se pudo. */
   addMember(projectId: string, input: FormInput) {
-    const member = run((s) => mutations.addMember(s, projectId, input, context()));
-    if (member) success('Participante añadido', member.name);
-    return !!member;
+    const member = run((s) => mutations.addMember(s, projectId, input));
+    if (member) success('Invitación guardada', `${member.email} podrá entrar con ese Gmail`);
+    return member;
+  },
+  setMemberRole(projectId: string, memberId: string, role: Role) {
+    run((s) => mutations.setMemberRole(s, projectId, memberId, role));
   },
   removeMember(projectId: string, memberId: string) {
     const removed = run((s) => mutations.removeMember(s, projectId, memberId));

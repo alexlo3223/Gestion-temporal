@@ -103,6 +103,8 @@ function CalendarSettings({
   viewSettings,
   interactions,
   tooltips,
+  showTasks,
+  onShowTasks,
   onViewSettings,
   onInteractions,
   onTooltips,
@@ -110,6 +112,8 @@ function CalendarSettings({
   viewSettings: EventCalendarViewSettings;
   interactions: EventCalendarInteractions;
   tooltips: boolean;
+  showTasks: boolean;
+  onShowTasks: (v: boolean) => void;
   onViewSettings: (v: EventCalendarViewSettings) => void;
   onInteractions: (v: EventCalendarInteractions) => void;
   onTooltips: (v: boolean) => void;
@@ -127,6 +131,7 @@ function CalendarSettings({
           <SettingSwitch id="cal-weeknumbers" label="Números de semana" checked={viewSettings.weekNumbers ?? false} onChange={(weekNumbers) => onViewSettings({ ...viewSettings, weekNumbers })} />
           <SettingSwitch id="cal-now" label="Indicador de ahora" checked={viewSettings.nowIndicator ?? true} onChange={(nowIndicator) => onViewSettings({ ...viewSettings, nowIndicator })} />
           <SettingSwitch id="cal-tooltips" label="Detalle al pasar el ratón" checked={tooltips} onChange={onTooltips} />
+          <SettingSwitch id="cal-tasks" label="Mostrar tareas" checked={showTasks} onChange={onShowTasks} />
           <p className="caps pt-1">Comportamiento</p>
           <SettingSwitch id="cal-drag" label="Arrastrar para mover" checked={interactions.drag} onChange={(drag) => onInteractions({ ...interactions, drag })} />
           <SettingSwitch id="cal-resize" label="Arrastrar para redimensionar" checked={interactions.resize} onChange={(resize) => onInteractions({ ...interactions, resize })} />
@@ -139,7 +144,8 @@ function CalendarSettings({
 
 export function CalendarView({ state }: ViewProps) {
   const now = useMinute();
-  const events = useMemo(() => buildCalendarEvents(state), [state]);
+  const [showTasks, setShowTasks] = useState(false);
+  const events = useMemo(() => buildCalendarEvents(state, { showTasks }), [state, showTasks]);
   const resources = useMemo(() => calendarResources(state), [state]);
   const [viewSettings, setViewSettings] = useState<EventCalendarViewSettings>({ weekends: true, weekNumbers: false, nowIndicator: true });
   const [interactions, setInteractions] = useState<EventCalendarInteractions>({ drag: true, resize: true, selectSlot: true });
@@ -193,13 +199,22 @@ export function CalendarView({ state }: ViewProps) {
             <div className="flex flex-wrap items-center gap-2 pe-2">
               <EventCalendarNav className="min-w-0 flex-1" />
               <EventCalendarToolbar>
-                <CalendarSettings viewSettings={viewSettings} interactions={interactions} tooltips={tooltips} onViewSettings={setViewSettings} onInteractions={setInteractions} onTooltips={setTooltips} />
+                <CalendarSettings
+                  viewSettings={viewSettings}
+                  interactions={interactions}
+                  tooltips={tooltips}
+                  showTasks={showTasks}
+                  onShowTasks={setShowTasks}
+                  onViewSettings={setViewSettings}
+                  onInteractions={setInteractions}
+                  onTooltips={setTooltips}
+                />
               </EventCalendarToolbar>
             </div>
             <EventCalendarContent />
           </EventCalendar>
           <div className="flex flex-wrap items-center justify-between gap-space-sm border-t border-surface-container-high/40 px-space-md py-space-sm text-label-sm text-outline">
-            <p>Marca un hueco para crear un evento · arrastra para moverlo o cambiar su duración · las tareas con fecha salen como «todo el día»</p>
+            <p>Marca un hueco para crear un evento · arrastra para moverlo o cambiar su duración · {showTasks ? 'las tareas salen como «todo el día», del inicio a la fecha límite' : 'para ver las tareas, actívalas en Ajustes'}</p>
             <ul className="flex flex-wrap gap-space-sm" aria-label="Tipos de evento">
               {Object.values(EVENT_KINDS).map((k) => (
                 <li key={k.label} className="flex items-center gap-1">

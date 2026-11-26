@@ -1,4 +1,5 @@
-import { Bell, BellOff, CalendarPlus, FolderPlus, ListPlus, Menu, Pause, Timer } from 'lucide-react';
+import { Bell, BellOff, CalendarPlus, FolderPlus, ListPlus, LogOut, Menu, Pause, Timer } from 'lucide-react';
+import { authStore, useAuth } from '../../store/authState';
 import { useRef } from 'react';
 import { actions } from '../../actions';
 import { useLiquidGlass } from '../../hooks/useLiquidGlass';
@@ -47,6 +48,30 @@ function NotifyBell({ state }: { state: AppState }) {
   );
 }
 
+/** Cuenta con la que se ha entrado (solo con la nube): foto o inicial, y cerrar sesión. */
+function AccountChip() {
+  const { user } = useAuth();
+  const api = authStore.api();
+  if (!user || !api) return null;
+  return (
+    <span className="flex items-center gap-1">
+      <span className="hidden max-w-40 truncate text-label-sm text-on-surface-variant md:inline" title={user.email}>
+        {user.email}
+      </span>
+      {user.photoURL ? (
+        <img src={user.photoURL} alt="" width={26} height={26} referrerPolicy="no-referrer" className="rounded-full" />
+      ) : (
+        <span className="flex size-[26px] items-center justify-center rounded-full bg-primary-container text-label-sm text-on-primary-container" aria-hidden="true">
+          {user.name.slice(0, 1).toUpperCase()}
+        </span>
+      )}
+      <button type="button" onClick={() => void api.signOut()} className="icon-btn p-1.5" aria-label={`Cerrar sesión de ${user.email}`} title="Cerrar sesión">
+        <LogOut size={16} aria-hidden="true" />
+      </button>
+    </span>
+  );
+}
+
 export function Header({ title, state, ui }: { title: string; state: AppState; ui: UiState }) {
   const bar = useRef<HTMLElement | null>(null);
   useLiquidGlass(bar);
@@ -69,6 +94,7 @@ export function Header({ title, state, ui }: { title: string; state: AppState; u
       <div className="flex items-center gap-space-sm">
         <TimerChip state={state} />
         <NotifyBell state={state} />
+        <AccountChip />
         <Create
           items={[
             { label: 'Tarea', Icon: ListPlus, onSelect: () => actions.openDrawer({ type: 'task', defaults: { due: todayISO() } }) },

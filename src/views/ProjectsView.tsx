@@ -57,7 +57,7 @@ export function ProjectsView({ state, params = [] }: ViewProps) {
       />
       <p className="text-body-sm text-outline">Pulsa el nombre para ir a sus tareas, o «Abrir carpeta» para ver su panel aquí: tareas, gantt, chat, documentos y notas. Las carpetas también están en el menú lateral, dentro de Proyectos.</p>
       {/* margen a la derecha: el abanico de acciones sale por la esquina superior derecha */}
-      <div className="grid grid-flow-row-dense grid-cols-1 gap-x-4 gap-y-3 pr-12 md:grid-cols-2 xl:grid-cols-3">
+      <div className="nod-grid grid grid-flow-row-dense grid-cols-1 gap-x-4 gap-y-3 pr-12 md:grid-cols-2 xl:grid-cols-3">
         {state.projects.map((p) => (
           <Fragment key={p.id}>
             <div className="-my-[52px]">

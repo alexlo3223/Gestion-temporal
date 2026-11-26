@@ -1,4 +1,4 @@
-import { CalendarDays, GripVertical, Pencil, Play, Timer } from 'lucide-react';
+import { CalendarDays, Clock, GripVertical, Pencil } from 'lucide-react';
 import { actions } from '../../actions';
 import { TASK_STATUSES } from '../../constants';
 import { formatDueLabel, formatDuration } from '../../lib/format';
@@ -15,9 +15,8 @@ export function TaskCard({ task, state, today, native = true }: { task: Task; st
   const phase = project.phases.find((f) => f.id === task.phaseId);
   const done = task.status === 'done';
   const late = !done && task.due && task.due < today;
-  const canStart = !done && state.timer.taskId !== task.id;
   const dueText = done ? `Hecha ${formatDueLabel(task.doneAt, today).toLowerCase()}` : formatDueLabel(task.due, today);
-  const time = task.spentMin ? `${formatDuration(task.spentMin)} / ${formatDuration(task.estimateMin)}` : formatDuration(task.estimateMin);
+  const time = formatDuration(task.estimateMin);
 
   return (
     <article
@@ -56,8 +55,8 @@ export function TaskCard({ task, state, today, native = true }: { task: Task; st
           <PriorityBadge priority={task.priority} />
         </span>
         <span className="flex items-center gap-1 font-mono text-label-sm text-outline">
-          <Timer size={13} aria-hidden="true" />
-          {time}
+          <Clock size={13} aria-hidden="true" />
+          <span title="Tiempo estimado">{time}</span>
         </span>
       </div>
       <div className="flex items-start gap-2">
@@ -86,17 +85,6 @@ export function TaskCard({ task, state, today, native = true }: { task: Task; st
             <CalendarDays size={12} aria-hidden="true" />
             {dueText}
           </span>
-          {canStart && (
-            <button
-              type="button"
-              onClick={() => actions.startTimer(task.id)}
-              className={`icon-btn hover:text-primary ${revealOnHover}`}
-              aria-label={`Iniciar sesión de foco: ${task.title}`}
-              title="Iniciar sesión de foco"
-            >
-              <Play size={16} aria-hidden="true" />
-            </button>
-          )}
           <button
             type="button"
             onClick={() => actions.openDrawer({ type: 'task', taskId: task.id })}

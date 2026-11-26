@@ -1,6 +1,7 @@
 // Traduce eventos y tareas al modelo del calendario de ReUI y los movimientos de vuelta a la app.
 import type { CalendarEvent as RCalendarEvent, EventCalendarResource } from '@/components/reui/event-calendar/event-calendar-types';
 import type { AppState } from '../types';
+import { taskRange } from '../store/selectors';
 import { addDays, minutesToTime, parseISODate, timeToMinutes, toISODate } from './dates';
 
 export const EVENT_PREFIX = 'event:';
@@ -23,7 +24,7 @@ export const calendarResources = (state: AppState): EventCalendarResource[] => s
  * Eventos del calendario: los de la app con su hora y las tareas abiertas con fecha como eventos de día completo
  * (solo lectura: se editan con su formulario). Los ids llevan prefijo para saber de cuál se trata.
  */
-export function buildCalendarEvents(state: AppState): RCalendarEvent[] {
+export function buildCalendarEvents(state: AppState, { showTasks = false }: { showTasks?: boolean } = {}): RCalendarEvent[] {
   const color = (projectId: string) => state.projects.find((p) => p.id === projectId)?.color;
   const events = state.events.map<RCalendarEvent>((e) => ({
     id: `${EVENT_PREFIX}${e.id}`,
@@ -33,18 +34,24 @@ export function buildCalendarEvents(state: AppState): RCalendarEvent[] {
     resourceId: e.projectId,
     color: color(e.projectId),
   }));
-  const tasks = state.tasks
-    .filter((t) => t.status !== 'done' && t.due)
-    .map<RCalendarEvent>((t) => ({
-      id: `${TASK_PREFIX}${t.id}`,
-      title: t.title,
-      start: parseISODate(t.due),
-      end: addDays(parseISODate(t.due), 1), // el fin es exclusivo
-      allDay: true,
-      readOnly: true,
-      resourceId: t.projectId,
-      color: color(t.projectId),
-    }));
+  if (!showTasks) return events;
+  // cada tarea ocupa su rango de gantt (inicio → fecha límite): si dura varios días, el calendario la pinta como barra continua
+  const tasks = state.tasks.flatMap<RCalendarEvent>((t) => {
+    const range = taskRange(state, t);
+    if (t.status === 'done' || !range) return [];
+    return [
+      {
+        id: `${TASK_PREFIX}${t.id}`,
+        title: t.title,
+        start: parseISODate(range.start),
+        end: addDays(parseISODate(range.end), 1), // el fin es exclusivo
+        allDay: true,
+        readOnly: true,
+        resourceId: t.projectId,
+        color: color(t.projectId),
+      },
+    ];
+  });
   return [...events, ...tasks];
 }
 

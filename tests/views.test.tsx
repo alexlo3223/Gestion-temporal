@@ -72,8 +72,9 @@ describe('proyectos', () => {
 describe('componentes añadidos', () => {
   it('el formulario de participante se pinta con su campo y sus botones', () => {
     const html = renderToString(<ParticipantForm projectId="app" onDone={() => {}} />);
-    expect(html).toContain('name="name"');
-    expect(html).toContain('Añadir');
+    expect(html).toContain('name="email"');
+    expect(html).toContain('name="role"');
+    expect(html).toContain('Crear enlace');
     expect(html).toContain('Cancelar');
   });
 

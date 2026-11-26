@@ -1,6 +1,7 @@
 import { FilePlus, FileText, NotebookPen, Trash2 } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import { actions } from '../../actions';
+import { canEdit } from '../../store/permissions';
 import { authorOf, docsOf } from '../../store/selectors';
 import type { AppState, DocKind, Project } from '../../types';
 import { EmptyState } from './primitives';
@@ -14,6 +15,8 @@ const date = new Intl.DateTimeFormat('es', { day: 'numeric', month: 'short', hou
  */
 export function ProjectDocs({ state, project, kind, selectedId, onSelect }: { state: AppState; project: Project; kind?: DocKind; selectedId?: string; onSelect?: (id: string | undefined) => void }) {
   const docs = docsOf(state, project.id, kind);
+  // todos los miembros los leen; solo líderes y editores los escriben
+  const writable = canEdit(state, project.id);
   const [localId, setLocalId] = useState<string | undefined>();
   const [creating, setCreating] = useState(false);
   const currentId = onSelect ? selectedId : localId;
@@ -42,10 +45,14 @@ export function ProjectDocs({ state, project, kind, selectedId, onSelect }: { st
           <Icon size={18} className="text-primary" aria-hidden="true" />
           {title}
         </h2>
-        <button type="button" className="btn btn-ghost" onClick={() => setCreating(true)}>
-          <FilePlus size={16} aria-hidden="true" />
-          {kind === 'nota' ? 'Nueva nota' : kind === 'documento' ? 'Nuevo documento' : 'Nuevo'}
-        </button>
+        {writable ? (
+          <button type="button" className="btn btn-ghost" onClick={() => setCreating(true)}>
+            <FilePlus size={16} aria-hidden="true" />
+            {kind === 'nota' ? 'Nueva nota' : kind === 'documento' ? 'Nuevo documento' : 'Nuevo'}
+          </button>
+        ) : (
+          <span className="text-label-sm text-outline">Solo lectura</span>
+        )}
       </div>
       <div className="grid gap-space-md md:grid-cols-[14rem_1fr]">
         <ul className="flex max-h-80 flex-col gap-0.5 scroll-contain overflow-y-auto" aria-label="Lista">
@@ -69,7 +76,13 @@ export function ProjectDocs({ state, project, kind, selectedId, onSelect }: { st
             </li>
           ))}
         </ul>
-        {(current || creating || docs.length === 0) && (
+        {!writable && current && (
+          <article className="flex min-w-0 flex-col gap-space-sm">
+            <h3 className="text-headline-sm font-semibold">{current.title}</h3>
+            <p className="whitespace-pre-wrap text-body-md text-on-surface-variant">{current.body || 'Sin contenido.'}</p>
+          </article>
+        )}
+        {writable && (current || creating || docs.length === 0) && (
           <form key={creating ? 'new' : `${current?.id}-${current?.updatedAt}`} onSubmit={save} className="flex flex-col gap-space-sm">
             <input type="hidden" name="id" value={current?.id ?? ''} />
             {kind ? <input type="hidden" name="kind" value={kind} /> : (

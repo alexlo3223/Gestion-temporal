@@ -37,18 +37,18 @@ export function BlockPalette({ layout, state, onChange }: { layout: HomeWidget[]
     </button>
   );
   const group = (title: string, Icon: typeof FolderOpen, items: ReactNode[], empty: string) => (
-    <div className="flex min-w-0 flex-col gap-space-xs">
-      <h3 className="caps flex items-center gap-1.5">
+    <div className="flex min-w-0 flex-col items-center gap-space-xs text-center">
+      <h3 className="caps flex items-center justify-center gap-1.5">
         <Icon size={14} aria-hidden="true" />
         {title}
       </h3>
-      <div className="flex max-h-28 flex-wrap gap-1.5 scroll-contain overflow-y-auto">{items.length ? items : <span className="text-label-sm text-outline">{empty}</span>}</div>
+      <div className="flex max-h-28 flex-wrap justify-center gap-1.5 scroll-contain overflow-y-auto">{items.length ? items : <span className="text-label-sm text-outline">{empty}</span>}</div>
     </div>
   );
 
   return (
     <section className="card flex flex-col gap-space-md" aria-label="Añadir bloques">
-      <p className="text-body-sm text-on-surface-variant">Coge un bloque y suéltalo en la cuadrícula (o púlsalo para añadirlo al final). Los de proyecto y tarea muestran esa carpeta o tarea concreta.</p>
+      <p className="text-center text-body-sm text-on-surface-variant">Coge un bloque y suéltalo en la cuadrícula (o púlsalo para añadirlo al final). Los de proyecto y tarea muestran esa carpeta o tarea concreta.</p>
       <div className="grid gap-space-md md:grid-cols-3">
         {group('Bloques', Plus, hiddenFixed.map((t) => chip(t, HOME_WIDGETS[t].label)), 'Están todos en pantalla')}
         {group('Proyectos', FolderOpen, projects.map((p) => chip('project', p.name, p.id, <ColorDot color={p.color} size={8} />)), 'Todos añadidos')}

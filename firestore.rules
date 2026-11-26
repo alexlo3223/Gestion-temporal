@@ -1,0 +1,136 @@
+rules_version = '2';
+
+// Reglas de Gestor tiempo. La interfaz ya oculta lo que cada rol no puede hacer; esto es lo que de verdad lo impide.
+//   líder:        todo en la carpeta (invitar, roles, editarla, borrarla)
+//   editor:       tareas, chat y documentos
+//   lectura:      solo ver (también documentos y chat)
+// Entrar en una carpeta es un enlace de invitación (`invites/{token}`) creado por un líder. Quien lo abre se añade
+// con su propio nombre y el rol que dice la invitación; no hace falta que el líder conozca su correo.
+// Se exige el correo verificado: si no, cualquiera podría registrarse con el Gmail de otra persona.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+    function me() {
+      return request.auth.token.email;
+    }
+    function projectData(pid) {
+      return get(/databases/$(database)/documents/projects/$(pid)).data;
+    }
+    function roleIn(pid) {
+      return projectData(pid).roles.get(me(), null);
+    }
+    function isMember(pid) {
+      return signedIn() && roleIn(pid) != null;
+    }
+    function canEdit(pid) {
+      return signedIn() && roleIn(pid) in ['lider', 'editor'];
+    }
+    function isLeader(pid) {
+      return signedIn() && roleIn(pid) == 'lider';
+    }
+    // roles y memberEmails deben coincidir, con roles válidos, al menos un líder y un tope de miembros
+    function validMembers(d) {
+      return d.roles is map
+        && d.memberEmails is list
+        && d.memberEmails.size() <= 30
+        && d.memberEmails.toSet() == d.roles.keys().toSet()
+        && d.roles.values().toSet().hasOnly(['lider', 'editor', 'lectura'])
+        && d.roles.values().hasAny(['lider']);
+    }
+    function validProject(d) {
+      return validMembers(d) && d.name is string && d.name.size() > 0 && d.name.size() <= 40;
+    }
+    // unirse con una invitación activa de esta carpeta: se añade quien entra, con el rol de la invitación, y nada más cambia
+    function isJoin(pid) {
+      return signedIn()
+        && !(me() in resource.data.memberEmails)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['roles', 'memberEmails', 'members', 'joinedVia'])
+        && request.resource.data.memberEmails.size() == resource.data.memberEmails.size() + 1
+        && me() in request.resource.data.memberEmails
+        && request.resource.data.roles.diff(resource.data.roles).affectedKeys().hasOnly([me()])
+        && request.resource.data.members.hasAll(resource.data.members)
+        && get(/databases/$(database)/documents/invites/$(request.resource.data.joinedVia)).data.projectId == pid
+        && get(/databases/$(database)/documents/invites/$(request.resource.data.joinedVia)).data.active == true
+        && request.resource.data.roles.get(me(), null) == get(/databases/$(database)/documents/invites/$(request.resource.data.joinedVia)).data.role
+        && validProject(request.resource.data);
+    }
+
+    // nombre visible de cada cuenta: lo leen los demás miembros; solo lo escribe su dueño
+    match /profiles/{email} {
+      allow read: if signedIn();
+      allow write: if signedIn() && email == me();
+    }
+
+    // ajustes, horas y temporizador: privados
+    match /users/{uid}/{document=**} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
+    // enlaces de invitación: quien tenga el enlace (token largo y aleatorio) puede leerlo; no se puede listar todos
+    match /invites/{token} {
+      allow get: if signedIn();
+      allow list: if signedIn() && roleIn(resource.data.projectId) == 'lider';
+      allow create: if signedIn()
+        && request.resource.data.createdBy == me()
+        && request.resource.data.role in ['lider', 'editor', 'lectura']
+        && request.resource.data.active == true
+        && roleIn(request.resource.data.projectId) == 'lider';
+      allow update: if signedIn()
+        && roleIn(resource.data.projectId) == 'lider'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active']);
+      allow delete: if false;
+    }
+
+    match /projects/{pid} {
+      allow read: if signedIn() && me() in resource.data.memberEmails;
+      allow create: if signedIn()
+        && validProject(request.resource.data)
+        && request.resource.data.roles.get(me(), null) == 'lider'
+        && request.resource.data.createdBy == me();
+      allow update: if (isLeader(pid) && validProject(request.resource.data)) || isJoin(pid);
+      allow delete: if isLeader(pid);
+
+      match /tasks/{tid} {
+        allow read: if isMember(pid);
+        allow create, update: if canEdit(pid) && request.resource.data.projectId == pid;
+        allow delete: if canEdit(pid);
+      }
+
+      match /messages/{mid} {
+        allow read: if isMember(pid);
+        allow create: if canEdit(pid)
+          && request.resource.data.authorId == me()
+          && request.resource.data.projectId == pid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() <= 1000;
+        allow update: if false;
+        allow delete: if signedIn() && (resource.data.authorId == me() || isLeader(pid));
+      }
+
+      // documentos y notas: los ve todo el grupo; los escriben líderes y editores
+      match /docs/{did} {
+        allow read: if isMember(pid);
+        allow create: if canEdit(pid) && request.resource.data.authorId == me() && request.resource.data.projectId == pid;
+        allow update: if canEdit(pid) && request.resource.data.authorId == resource.data.authorId && request.resource.data.projectId == pid;
+        allow delete: if canEdit(pid);
+      }
+    }
+
+    // eventos (reuniones…): los ven sus asistentes; solo los cambia quien los creó, que va siempre entre ellos
+    match /events/{eid} {
+      allow read: if signedIn() && me() in resource.data.attendees;
+      allow create: if signedIn()
+        && request.resource.data.ownerId == me()
+        && me() in request.resource.data.attendees
+        && request.resource.data.attendees.size() <= 50;
+      allow update: if signedIn()
+        && resource.data.ownerId == me()
+        && request.resource.data.ownerId == me()
+        && me() in request.resource.data.attendees
+        && request.resource.data.attendees.size() <= 50;
+      allow delete: if signedIn() && resource.data.ownerId == me();
+    }
+  }
+}

@@ -7,11 +7,23 @@ export type QuickFilter = 'today' | 'late' | 'nodate';
 /** Rango de fechas ISO [desde, hasta], ambos incluidos. */
 export type DateRange = [string, string];
 
-/** Participante de una carpeta. El usuario no se guarda aquí: es siempre `ME_ID` (con el nombre de los ajustes). */
+/** Rol en una carpeta: el líder lo gestiona todo, el editor crea y edita, y el de solo lectura solo mira. */
+export type Role = 'lider' | 'editor' | 'lectura';
+
+/**
+ * Miembro de una carpeta. En la nube `id` es su email (en minúsculas) y la carpeta lo incluye también a él;
+ * en local el usuario no se guarda aquí: es `ME_ID` (con el nombre de los ajustes) y es el líder.
+ */
 export interface Member {
   id: string;
   name: string;
   color: string;
+  /** Gmail con el que entra; '' en participantes antiguos que solo eran un nombre. */
+  email?: string;
+  /** Sin rol (datos antiguos) cuenta como editor. */
+  role?: Role;
+  /** Invitado que aún no ha entrado nunca (solo en la nube; no se guarda). */
+  pending?: boolean;
 }
 
 /** Fase de una carpeta (p. ej. Diseño, Desarrollo). Las tareas se agrupan por ella en el cascader y en el gantt. */
@@ -83,6 +95,10 @@ export interface CalendarEvent {
   start: string;
   /** HH:MM */
   end: string;
+  /** Quien lo creó (email en la nube, `ME_ID` en local). Solo él lo edita. Sin él (datos antiguos) es del usuario. */
+  ownerId?: string;
+  /** Asistentes (ids de miembro: emails en la nube), con el creador incluido. Todos lo ven en su calendario. */
+  attendees?: string[];
 }
 
 /** Minutos de foco registrados con el temporizador. */
